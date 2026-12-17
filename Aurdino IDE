@@ -1,0 +1,105 @@
+#define BLYNK_TEMPLATE_ID "TMPL3hqmRjKgQ"
+#define BLYNK_TEMPLATE_NAME "New Template"
+#define BLYNK_AUTH_TOKEN "YZr2Ob8Wse4HjJgNEGWfLm1aQU8Nczy-"
+#define BLYNK_PRINT Serial
+
+#include<WiFi.h>
+#include<BlynkSimpleEsp32.h>
+#include<ESP32Servo.h>
+
+const char ssid[] = "Your wifi name";
+const char pass[] = "Your wifi password ";
+
+const int IR_PIN = 27;
+const int SERVO_PIN = 18;
+
+const bool IR_ACTIVE_LOW = true;
+
+const int CLOSED_ANGLE = 0;
+const int OPEN_ANGLE = 90;
+
+const unsigned long OPEN_TIME = 3000;
+const unsigned long SYNC_INTERVAL = 1000;
+
+Servo gateServo;
+BlynkTimer timer;
+
+bool gateOpen = false;
+bool manualOpen = false;
+bool irDetected = false;
+bool irSent = false;
+int openCount = 0;
+unsigned long lastDetect = 0;
+
+bool readIR(){
+  int value = digitalRead(IR_PIN);
+  return IR_ACTIVE_LOW?(value==LOW):(value==HIGH);
+}
+
+void sendData(){
+  irSent = irDetected;
+  Blynk.virtualWrite(V0,gateOpen?"GATE OPEN":"GATE CLOSED");
+  Blynk.virtualWrite(V1,irDetected?255:0);
+  Blynk.virtualWrite(V3,openCount);
+}
+
+void setGate(bool open){
+  if(open==gateOpen)return;
+  gateOpen =open;
+  gateServo.write(open?OPEN_ANGLE:CLOSED_ANGLE);
+  if(open)openCount++;
+  Serial.println(open?"Gate OPEN":"Gate CLOSED");
+  sendData();
+}
+
+void updateGate() {
+  irDetected = readIR();
+
+  if (irDetected) {
+    lastDetect = millis();
+  }
+
+  if (manualOpen || irDetected) {
+    setGate(true);
+  } else if (gateOpen && millis() - lastDetect >= OPEN_TIME) {
+    setGate(false);
+  }
+
+  if (irDetected != irSent) {
+    sendData();
+  }
+}
+
+BLYNK_CONNECTED() {
+  Blynk.syncVirtual(V2);
+  sendData();
+}
+
+BLYNK_WRITE(V2) {
+  manualOpen = (param.asInt() == 1);
+  updateGate();
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(IR_PIN, INPUT);
+
+  ESP32PWM::allocateTimer(0);
+  gateServo.setPeriodHertz(50);
+  gateServo.attach(SERVO_PIN, 500, 2400);
+  gateServo.write(CLOSED_ANGLE);
+
+  WiFi.begin(ssid, pass);
+  Blynk.config(BLYNK_AUTH_TOKEN);
+
+  timer.setInterval(SYNC_INTERVAL, sendData);
+}
+
+void loop() {
+  if (WiFi.status() == WL_CONNECTED) {
+    Blynk.run();
+  }
+  timer.run();
+  updateGate();
+}
